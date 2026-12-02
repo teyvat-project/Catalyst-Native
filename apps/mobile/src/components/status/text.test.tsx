@@ -189,6 +189,25 @@ describe("StatusText", () => {
       },
     );
 
+    it.each([["~~~\n@foo_bar\n~~~"], ["    @foo_bar"], ["``a ` @foo_bar``"]])(
+      "どの書き方のコード (%s) の中もリンクにしない",
+      async (status) => {
+        await render(<StatusText status={status} />);
+
+        expect(screen.getByText(/@foo_bar/)).toBeOnTheScreen();
+        expect(screen.queryByText(/href|&#/)).toBeNull();
+        expect(screen.getByText(/@foo_bar/).props.className ?? "").not.toContain("text-light-link");
+      },
+    );
+
+    it("エスケープしたバッククォートの中や、リンク先・属性の中の URL もそのまま扱う", async () => {
+      await render(<StatusText status={'\\`@foo\\` [text](https://example.com/a_b) <a href="https://example.com/c_d">click</a>'} />);
+
+      expect(screen.getByText("@foo").props.className).toContain("text-light-link");
+      expect(screen.getByText("text").props.className).toContain("text-light-link");
+      expect(screen.getByText("click").props.className).toContain("text-light-link");
+    });
+
     it("リンクの中の太字はリンク色のまま", async () => {
       await render(<StatusText status="[**bold**](/user/foo)" />);
 
@@ -227,6 +246,27 @@ describe("StatusText", () => {
       await render(<StatusText status={'<ol><li value="5">a</li><li>b</li></ol>'} />);
 
       expect(screen.getByText("6. b")).toBeOnTheScreen();
+    });
+
+    it("<br> で改行し、マークダウンの改行は二重にしない", async () => {
+      await render(<StatusText status={"a<br>b\n\nc\nd"} />);
+
+      const [first, second] = rootChildren();
+      expect(JSON.stringify(first)).toMatch(/"a".*"\\n".*"b"/);
+      expect(JSON.stringify(second)).not.toMatch(/"\\n".*"\\n"/);
+    });
+
+    it("表の行を改行し、コードブロックの末尾に空行を入れない", async () => {
+      await render(<StatusText status={"<table><tr><td>a</td></tr><tr><td>b</td></tr></table>\n\n```\ncode\n```"} />);
+
+      expect(screen.getByText(/a\sb/)).toBeOnTheScreen();
+      expect(screen.getByText("code")).toBeOnTheScreen();
+    });
+
+    it("中身の無い項目は記号だけの行にしない", async () => {
+      await render(<StatusText status={"<ol><li></li></ol>\n\n- ![](x.png)"} />);
+
+      expect(rootChildren() ?? []).toEqual([]);
     });
 
     it("画像だけの段落は空の行にしない", async () => {

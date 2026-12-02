@@ -1,4 +1,5 @@
 import { catalystLinkClassName } from "@/components/design-system";
+import RehypeEntityLinks, { entityPlaceholder, type EntityLink } from "@/lib/rehype-entity-links";
 import RehypeFallbackTags from "@/lib/rehype-fallback-tags";
 import RehypeTextBlocks from "@/lib/rehype-text-blocks";
 import { cn } from "@/lib/utils";
@@ -20,11 +21,6 @@ import { unified } from "unified";
 import { withUniwind } from "uniwind";
 
 const UniLink = withUniwind(Link);
-
-// メンション・ハッシュタグ・URL の表示文字列は、マークダウンとして解釈させない。
-// そのままだと `@_hoge_` の `_hoge_` や URL の `__init__` が強調になる。バックスラッシュでのエスケープは
-// raw HTML のブロック (<div> で始まる行など) の中では解釈されずに見えてしまうので、文字参照にする
-const escapeMarkdown = (text: string) => text.replace(/[\\`*_~[\]<>&]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // 段落などの中に入るインラインの要素。色や大きさは親の Text から受け継ぎ、飾りのクラスだけを付ける。
 // textClassName を付け直すと、リンクの中でリンク色が本文色に戻ってしまう
@@ -49,11 +45,6 @@ const inlines = Object.fromEntries(
   ]),
 );
 
-// コードブロック (```) とコードスパン (`) の範囲。この中のメンションや URL はリンクにしない。
-// リンクの <a> や文字参照が、コードの中ではそのまま文字として見えてしまうため
-const codeRanges = (status: string) =>
-  [...status.matchAll(/```[\s\S]*?(?:```|$)|`[^`\n]+`/g)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
-
 export const StatusText = React.memo(
   ({
     linkClassName = cn(catalystLinkClassName, "leading-none"),
@@ -73,48 +64,21 @@ export const StatusText = React.memo(
     }, []);
 
     const val = useMemo(() => {
-      const codes = codeRanges(status);
-      const entities = extractEntities(status).filter(
-        ({ range }) => !codes.some((code) => range.start < code.end && code.start < range.end),
-      );
-      const sb: string[] = [];
+      // エンティティはプレースホルダーに置き換えてからマークダウンとして読み、RehypeEntityLinks でリンクにする
+      const links: EntityLink[] = [];
+      let source = "";
       let cursor = 0;
+      for (const { type, range } of extractEntities(status)) {
+        const text = status.slice(range.start, range.end);
+        const name = status.slice(range.start + 1, range.end);
+        const href = { url: text, hashtag: `/search/%23${name}`, mention: `/user/${name}` }[type as string];
+        if (href === undefined) continue;
 
-      for (const entity of entities) {
-        if (entity.range.start > cursor) {
-          sb.push(status.slice(cursor, entity.range.start));
-        }
-
-        switch (entity.type) {
-          case "url": {
-            const url = status.slice(entity.range.start, entity.range.end);
-            sb.push(`<a href="${url}">${escapeMarkdown(url)}</a>`);
-            break;
-          }
-          case "hashtag": {
-            const tag = status.slice(entity.range.start + 1, entity.range.end);
-            const label = status.slice(entity.range.start, entity.range.end);
-            sb.push(`<a href="/search/%23${tag}">${escapeMarkdown(label)}</a>`);
-            break;
-          }
-          case "mention": {
-            const mention = status.slice(entity.range.start + 1, entity.range.end);
-            const label = status.slice(entity.range.start, entity.range.end);
-            sb.push(`<a href="/user/${mention}">${escapeMarkdown(label)}</a>`);
-            break;
-          }
-          default:
-            sb.push(status.slice(entity.range.start, entity.range.end));
-        }
-
-        cursor = entity.range.end;
+        source += status.slice(cursor, range.start) + entityPlaceholder(links.length);
+        links.push({ text, href });
+        cursor = range.end;
       }
-
-      if (cursor < status.length) {
-        sb.push(status.slice(cursor));
-      }
-
-      const html = sb.join("");
+      source += status.slice(cursor);
 
       // 段落やリストなど、ルートや引用の直下に置く要素。本文の色や大きさはここで付ける
       const Block = ({ children }: { children: React.ReactNode }) => <Text className={textClassName}>{children}</Text>;
@@ -147,7 +111,7 @@ export const StatusText = React.memo(
             </Text>
           );
         },
-        br: () => <View />,
+        br: () => <Text>{"\n"}</Text>,
         p: Block,
         ul: Block,
         ol: Block,
@@ -166,11 +130,12 @@ export const StatusText = React.memo(
         .use(RemarkRehype, { allowDangerousHtml: true })
         .use(RehypeRaw)
         .use(RehypeSanitize)
+        .use(RehypeEntityLinks, links)
         .use(RehypeFallbackTags, Object.keys(components))
         .use(RehypeTextBlocks)
         .use(RehypeReact, { Fragment, jsx, jsxs, components });
 
-      return u.processSync(html).result;
+      return u.processSync(source).result;
     }, [status, handleLinkPress, resolvedLinkClassName, textClassName]);
 
     return (

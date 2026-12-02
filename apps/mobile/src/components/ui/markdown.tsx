@@ -183,7 +183,7 @@ export const Markdown = React.memo(({ body, selectable = false }: Props) => {
       del: ({ children }: { children: React.ReactNode }) => <Text className="line-through">{children}</Text>,
     };
 
-    // 表・脚注・タスクリスト・打ち消し線 (GFM) など、components に無いタグで落ちないようにする
+    // 表・脚注・タスクリスト (GFM) など、components に無いタグで落ちないようにする
     const u = unified()
       .use(RemarkParse)
       .use(RemarkGfm)
