@@ -179,11 +179,8 @@ export const Markdown = React.memo(({ body, selectable = false }: Props) => {
           {children}
         </Text>
       ),
-      del: ({ children }: { children: React.ReactNode }) => (
-        <Text className="line-through text-light-text dark:text-dark-text">
-          {children}
-        </Text>
-      ),
+      // 色は親から受け継ぐ。リンクの中で打ち消し線を引いても、リンク色のままにする
+      del: ({ children }: { children: React.ReactNode }) => <Text className="line-through">{children}</Text>,
     };
 
     // 表・脚注・タスクリスト・打ち消し線 (GFM) など、components に無いタグで落ちないようにする

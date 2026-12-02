@@ -6,7 +6,7 @@
 //
 // 使い方: .use(RehypeFallbackTags, Object.keys(components))。components に span が要る
 
-type HastNode = {
+export type HastNode = {
   type: string;
   tagName?: string;
   value?: string;
@@ -28,7 +28,5 @@ const rename = (node: HastNode, tags: ReadonlySet<string>): HastNode => {
 
 export default function RehypeFallbackTags(renderedTags: readonly string[]) {
   const tags = new Set(renderedTags);
-  return (tree: HastNode) => {
-    rename(tree, tags);
-  };
+  return (tree: HastNode) => rename(tree, tags);
 }

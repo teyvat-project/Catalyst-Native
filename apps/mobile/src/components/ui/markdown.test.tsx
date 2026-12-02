@@ -48,6 +48,7 @@ describe("Markdown", () => {
     await render(<Markdown body="![pic](https://example.com/a.png)" />);
 
     expect(screen.getByText("pic")).toBeOnTheScreen();
+    expect(collectHtmlTypes(screen.toJSON())).toEqual([]);
   });
 
   it("components にあるタグはそのまま使う", async () => {
