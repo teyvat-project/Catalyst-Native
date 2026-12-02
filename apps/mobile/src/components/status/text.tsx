@@ -19,6 +19,42 @@ import { withUniwind } from "uniwind";
 
 const UniLink = withUniwind(Link);
 
+// rehype-react は components に無いタグを、そのままの名前でネイティブのコンポーネントとして描画しようとし、
+// 「View config getter callback for component `em`」で画面ごと落ちる。
+// マークダウン (*強調* や箇条書き) やサニタイズで残る HTML (<b>、<img> など) は、下の components に無ければ span として描画する
+const RENDERED_TAGS = new Set([
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "code",
+  "pre",
+  "div",
+  "a",
+  "br",
+  "p",
+  "span",
+  "em",
+  "i",
+  "strong",
+  "b",
+  "del",
+  "s",
+]);
+
+type HastNode = { type: string; tagName?: string; children?: HastNode[] };
+
+const renameUnknownTags = (node: HastNode) => {
+  if (node.type === "element" && node.tagName && !RENDERED_TAGS.has(node.tagName)) {
+    node.tagName = "span";
+  }
+  node.children?.forEach(renameUnknownTags);
+};
+
+const RehypeFallbackTags = () => renameUnknownTags;
+
 function wrapBareStrings(node: React.ReactNode, textClassName: string): React.ReactNode {
   if (typeof node === "string") {
     const trimmed = node.trim();
@@ -92,6 +128,7 @@ export const StatusText = React.memo(
         .use(RemarkRehype, { allowDangerousHtml: true })
         .use(RehypeRaw)
         .use(RehypeSanitize)
+        .use(RehypeFallbackTags)
         .use(RehypeReact, {
           Fragment,
           jsx,
@@ -145,6 +182,24 @@ export const StatusText = React.memo(
             ),
             span: ({ children }: { children: React.ReactNode }) => (
               <Text className={textClassName}>{children}</Text>
+            ),
+            em: ({ children }: { children: React.ReactNode }) => (
+              <Text className={cn(textClassName, "italic")}>{children}</Text>
+            ),
+            i: ({ children }: { children: React.ReactNode }) => (
+              <Text className={cn(textClassName, "italic")}>{children}</Text>
+            ),
+            strong: ({ children }: { children: React.ReactNode }) => (
+              <Text className={cn(textClassName, "font-bold")}>{children}</Text>
+            ),
+            b: ({ children }: { children: React.ReactNode }) => (
+              <Text className={cn(textClassName, "font-bold")}>{children}</Text>
+            ),
+            del: ({ children }: { children: React.ReactNode }) => (
+              <Text className={cn(textClassName, "line-through")}>{children}</Text>
+            ),
+            s: ({ children }: { children: React.ReactNode }) => (
+              <Text className={cn(textClassName, "line-through")}>{children}</Text>
             ),
           },
         });
