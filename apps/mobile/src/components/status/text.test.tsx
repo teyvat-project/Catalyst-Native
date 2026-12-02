@@ -142,6 +142,18 @@ describe("StatusText", () => {
     });
   });
 
+  describe("href が無いリンク", () => {
+    it.each([
+      ["href の無い <a>", "<a>リンク</a>"],
+      ["サニタイズで外される javascript: の href", "[リンク](javascript:alert(1))"],
+    ])("%s は落ちずにテキストとして描画する", async (_, status) => {
+      await render(<StatusText status={status} />);
+
+      expect(screen.getByText("リンク")).toBeOnTheScreen();
+      expect(screen.queryByRole("link")).toBeNull();
+    });
+  });
+
   it("textClassName / linkClassName を反映する", async () => {
     await render(<StatusText status="hello" textClassName="custom-text-class" />);
 
