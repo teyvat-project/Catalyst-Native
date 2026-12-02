@@ -169,11 +169,42 @@ describe("StatusText", () => {
       },
     );
 
+    it.each([["<center>@a_b</center>", "@a_b"], ["<div>\nhttps://x.com/a_b\n</div>", "https://x.com/a_b"], ["＃猫", "＃猫"]])(
+      "%s は書いたとおりの文字で出す (HTML のブロックの中でもエスケープが見えない)",
+      async (status, label) => {
+        await render(<StatusText status={status} />);
+
+        expect(screen.getByText(label).props.className).toContain("text-light-link");
+      },
+    );
+
     it("リンクの中の太字はリンク色のまま", async () => {
       await render(<StatusText status="[**bold**](/user/foo)" />);
 
       expect(screen.getByText("bold").props.className).toBe("font-bold");
       expect(screen.getByText("bold").parent?.props.className).toContain("text-light-link");
+    });
+  });
+
+  describe("リストと引用の整え方", () => {
+    it("改行の無い HTML のリストも項目ごとに改行し、読めない start は 1 から数える", async () => {
+      await render(<StatusText status={'<ul><li>a</li><li>b</li></ul><ol start="x"><li>c</li><li>d</li></ol>'} />);
+
+      expect(screen.getByText(/・a\s・b/)).toBeOnTheScreen();
+      expect(screen.getByText(/1\. c\s2\. d/)).toBeOnTheScreen();
+    });
+
+    it("入れ子のリストは字下げする", async () => {
+      await render(<StatusText status={"- a\n  - b"} />);
+
+      expect(screen.getByText("　・b")).toBeOnTheScreen();
+    });
+
+    it("引用の直下の強調も段落に入れ、本文の色を受け継がせる", async () => {
+      await render(<StatusText status="<blockquote><b>x</b> tail</blockquote>" />);
+
+      expect(screen.getByText("x").parent?.props.className).toContain("text-light-text");
+      expect(screen.getByText(/tail/)).toBe(screen.getByText("x").parent);
     });
   });
 
