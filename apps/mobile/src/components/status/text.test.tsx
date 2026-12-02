@@ -123,22 +123,57 @@ describe("StatusText", () => {
       return [...own, ...children.flatMap((c) => collectHtmlTypes(c))];
     }
 
-    it("強調・太字・打ち消し線は文字の飾りとして描画する", async () => {
-      await render(<StatusText status={"*em* **strong** <del>del</del>"} />);
+    // StatusText の外側の View の直下 (段落・リスト・引用など) を返す
+    const rootChildren = () => (screen.toJSON() as unknown as { children: { type: string; children?: unknown[] }[] }).children;
 
-      expect(screen.getByText("em").props.className).toContain("italic");
-      expect(screen.getByText("strong").props.className).toContain("font-bold");
-      expect(screen.getByText("del").props.className).toContain("line-through");
+    it("強調・太字・打ち消し線は文字の飾りだけを付け、色や大きさは親から受け継ぐ", async () => {
+      await render(<StatusText status={"*em* **strong** <del>del</del> <strike>strike</strike>"} />);
+
+      expect(screen.getByText("em").props.className).toBe("italic");
+      expect(screen.getByText("strong").props.className).toBe("font-bold");
+      expect(screen.getByText("del").props.className).toBe("line-through");
+      expect(screen.getByText("strike").props.className).toBe("line-through");
       expect(collectHtmlTypes(screen.toJSON())).toEqual([]);
     });
 
-    it("箇条書き・引用・画像などはテキストとして描画し、HTML のタグ名のまま残さない", async () => {
-      await render(<StatusText status={"- one\n- two\n\n> quote\n\n---\n\n<img src=x alt=pic><sup>up</sup>"} />);
+    it("箇条書きは「・」、番号付きリストは番号を付け、前後に空行を入れない", async () => {
+      await render(<StatusText status={"- one\n- two\n\n3. three\n4. four"} />);
 
-      expect(screen.getByText(/one/)).toBeOnTheScreen();
-      expect(screen.getByText(/quote/)).toBeOnTheScreen();
+      expect(screen.getByText("・one")).toBeOnTheScreen();
+      expect(screen.getByText("4. four")).toBeOnTheScreen();
+      const [bullets, numbers] = rootChildren();
+      expect(bullets.children?.at(0)).not.toBe("\n");
+      expect(bullets.children?.at(-1)).not.toBe("\n");
+      expect(numbers.children?.at(-1)).not.toBe("\n");
+    });
+
+    it("引用は左に線を引き、区切り線は線で、画像は alt を文字で描画する", async () => {
+      await render(<StatusText status={"> quote\n\n---\n\n<img src=x alt=pic><sup>up</sup>"} />);
+
+      expect(screen.getByText("quote")).toBeOnTheScreen();
+      expect(screen.getByText(/pic/)).toBeOnTheScreen();
       expect(screen.getByText(/up/)).toBeOnTheScreen();
+      const types = rootChildren().map((c) => c.type);
+      expect(types).toEqual(["View", "View", "Text"]);
       expect(collectHtmlTypes(screen.toJSON())).toEqual([]);
+    });
+  });
+
+  describe("メンション・ハッシュタグ・URL", () => {
+    it.each([["@_hoge_"], ["#_tag_"], ["https://example.com/__init__"]])(
+      "%s の記号を強調として解釈せず、そのままリンクの文字にする",
+      async (status) => {
+        await render(<StatusText status={status} />);
+
+        expect(screen.getByText(status).props.className).toContain("text-light-link");
+      },
+    );
+
+    it("リンクの中の太字はリンク色のまま", async () => {
+      await render(<StatusText status="[**bold**](/user/foo)" />);
+
+      expect(screen.getByText("bold").props.className).toBe("font-bold");
+      expect(screen.getByText("bold").parent?.props.className).toContain("text-light-link");
     });
   });
 

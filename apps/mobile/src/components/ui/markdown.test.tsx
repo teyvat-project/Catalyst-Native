@@ -38,10 +38,16 @@ describe("Markdown", () => {
     expect(collectHtmlTypes(screen.toJSON())).toEqual([]);
   });
 
-  it("画像は HTML のタグ名のまま残さない", async () => {
+  it("打ち消し線 (GFM) に線を引く", async () => {
+    await render(<Markdown body="~~old~~" />);
+
+    expect(screen.getByText("old").props.className).toContain("line-through");
+  });
+
+  it("画像の代わりに alt を文字で出す", async () => {
     await render(<Markdown body="![pic](https://example.com/a.png)" />);
 
-    expect(collectHtmlTypes(screen.toJSON())).toEqual([]);
+    expect(screen.getByText("pic")).toBeOnTheScreen();
   });
 
   it("components にあるタグはそのまま使う", async () => {

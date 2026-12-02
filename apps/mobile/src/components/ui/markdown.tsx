@@ -179,6 +179,11 @@ export const Markdown = React.memo(({ body, selectable = false }: Props) => {
           {children}
         </Text>
       ),
+      del: ({ children }: { children: React.ReactNode }) => (
+        <Text className="line-through text-light-text dark:text-dark-text">
+          {children}
+        </Text>
+      ),
     };
 
     // 表・脚注・タスクリスト・打ち消し線 (GFM) など、components に無いタグで落ちないようにする

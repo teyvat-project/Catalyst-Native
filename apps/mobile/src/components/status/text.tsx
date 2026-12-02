@@ -1,5 +1,6 @@
 import { catalystLinkClassName } from "@/components/design-system";
 import RehypeFallbackTags from "@/lib/rehype-fallback-tags";
+import RehypeTextBlocks from "@/lib/rehype-text-blocks";
 import { cn } from "@/lib/utils";
 import { underlineLinksAtom } from "@/models/atoms/accessibility";
 import { openUrlWithBrowser } from "@/models/browser-settings";
@@ -19,6 +20,10 @@ import { unified } from "unified";
 import { withUniwind } from "uniwind";
 
 const UniLink = withUniwind(Link);
+
+// メンション・ハッシュタグ・URL の表示文字列は、マークダウンとして解釈させない。
+// そのままだと `@_hoge_` の `_hoge_` や URL の `__init__` が強調になる
+const escapeMarkdown = (text: string) => text.replace(/[\\`*_{}[\]()#+\-.!|~<>&]/g, "\\$&");
 
 function wrapBareStrings(node: React.ReactNode, textClassName: string): React.ReactNode {
   if (typeof node === "string") {
@@ -60,18 +65,18 @@ export const StatusText = React.memo(
         switch (entity.type) {
           case "url": {
             const url = status.slice(entity.range.start, entity.range.end);
-            sb.push(`<a href="${url}">${url}</a>`);
+            sb.push(`<a href="${url}">${escapeMarkdown(url)}</a>`);
             break;
           }
           case "hashtag": {
             const tag = status.slice(entity.range.start + 1, entity.range.end);
-            sb.push(`<a href="/search/%23${tag}">#${tag}</a>`);
+            sb.push(`<a href="/search/%23${tag}">${escapeMarkdown(`#${tag}`)}</a>`);
             break;
           }
           case "mention": {
             const mention = status.slice(entity.range.start + 1, entity.range.end);
             const label = status.slice(entity.range.start, entity.range.end);
-            sb.push(`<a href="/user/${mention}">${label}</a>`);
+            sb.push(`<a href="/user/${mention}">${escapeMarkdown(label)}</a>`);
             break;
           }
           default:
@@ -142,24 +147,27 @@ export const StatusText = React.memo(
         span: ({ children }: { children: React.ReactNode }) => (
           <Text className={textClassName}>{children}</Text>
         ),
-        em: ({ children }: { children: React.ReactNode }) => (
-          <Text className={cn(textClassName, "italic")}>{children}</Text>
+        ul: ({ children }: { children: React.ReactNode }) => (
+          <Text className={textClassName}>{children}</Text>
         ),
-        i: ({ children }: { children: React.ReactNode }) => (
-          <Text className={cn(textClassName, "italic")}>{children}</Text>
+        ol: ({ children }: { children: React.ReactNode }) => (
+          <Text className={textClassName}>{children}</Text>
         ),
-        strong: ({ children }: { children: React.ReactNode }) => (
-          <Text className={cn(textClassName, "font-bold")}>{children}</Text>
+        li: ({ children }: { children: React.ReactNode }) => <Text>{children}</Text>,
+        blockquote: ({ children }: { children: React.ReactNode }) => (
+          <View className="border-l-2 border-light-border pl-2 dark:border-dark-border">
+            {React.Children.map(children, (child) => wrapBareStrings(child, textClassName))}
+          </View>
         ),
-        b: ({ children }: { children: React.ReactNode }) => (
-          <Text className={cn(textClassName, "font-bold")}>{children}</Text>
-        ),
-        del: ({ children }: { children: React.ReactNode }) => (
-          <Text className={cn(textClassName, "line-through")}>{children}</Text>
-        ),
-        s: ({ children }: { children: React.ReactNode }) => (
-          <Text className={cn(textClassName, "line-through")}>{children}</Text>
-        ),
+        hr: () => <View className="my-2 border-b border-light-divider dark:border-dark-divider" />,
+        // 飾りは色や大きさを親から受け継ぐ。textClassName を付け直すと、リンクの中でリンク色が本文色に戻ってしまう
+        em: ({ children }: { children: React.ReactNode }) => <Text className="italic">{children}</Text>,
+        i: ({ children }: { children: React.ReactNode }) => <Text className="italic">{children}</Text>,
+        strong: ({ children }: { children: React.ReactNode }) => <Text className="font-bold">{children}</Text>,
+        b: ({ children }: { children: React.ReactNode }) => <Text className="font-bold">{children}</Text>,
+        del: ({ children }: { children: React.ReactNode }) => <Text className="line-through">{children}</Text>,
+        s: ({ children }: { children: React.ReactNode }) => <Text className="line-through">{children}</Text>,
+        strike: ({ children }: { children: React.ReactNode }) => <Text className="line-through">{children}</Text>,
       };
 
       const u = unified()
@@ -168,6 +176,7 @@ export const StatusText = React.memo(
         .use(RemarkRehype, { allowDangerousHtml: true })
         .use(RehypeRaw)
         .use(RehypeSanitize)
+        .use(RehypeTextBlocks)
         .use(RehypeFallbackTags, Object.keys(components))
         .use(RehypeReact, { Fragment, jsx, jsxs, components });
 
