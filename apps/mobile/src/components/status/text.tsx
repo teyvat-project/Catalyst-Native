@@ -49,14 +49,10 @@ const inlines = Object.fromEntries(
   ]),
 );
 
-function wrapBareStrings(node: React.ReactNode, textClassName: string): React.ReactNode {
-  if (typeof node === "string") {
-    const trimmed = node.trim();
-    return trimmed ? <Text className={textClassName}>{trimmed}</Text> : null;
-  }
-
-  return node;
-}
+// コードブロック (```) とコードスパン (`) の範囲。この中のメンションや URL はリンクにしない。
+// リンクの <a> や文字参照が、コードの中ではそのまま文字として見えてしまうため
+const codeRanges = (status: string) =>
+  [...status.matchAll(/```[\s\S]*?(?:```|$)|`[^`\n]+`/g)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
 
 export const StatusText = React.memo(
   ({
@@ -77,7 +73,10 @@ export const StatusText = React.memo(
     }, []);
 
     const val = useMemo(() => {
-      const entities = extractEntities(status);
+      const codes = codeRanges(status);
+      const entities = extractEntities(status).filter(
+        ({ range }) => !codes.some((code) => range.start < code.end && code.start < range.end),
+      );
       const sb: string[] = [];
       let cursor = 0;
 
@@ -154,7 +153,7 @@ export const StatusText = React.memo(
         ol: Block,
         blockquote: ({ children }: { children: React.ReactNode }) => (
           <View className="border-l-2 border-light-border pl-2 dark:border-dark-border">
-            {React.Children.map(children, (child) => wrapBareStrings(child, textClassName))}
+            {children}
           </View>
         ),
         hr: () => <View className="my-2 border-b border-light-divider dark:border-dark-divider" />,
@@ -176,10 +175,8 @@ export const StatusText = React.memo(
 
     return (
       <View>
-        {React.Children.map(
-          React.isValidElement(val) ? (val.props as { children?: React.ReactNode }).children : val,
-          (child) => wrapBareStrings(child, textClassName),
-        )}
+        {/* RehypeTextBlocks がルート直下をブロックの要素だけにしている */}
+        {React.isValidElement(val) ? (val.props as { children?: React.ReactNode }).children : val}
       </View>
     );
   },

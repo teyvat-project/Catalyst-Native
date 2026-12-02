@@ -50,6 +50,9 @@ function collectSuspiciousPropKeys(node: JsonNode | JsonNode[]): string[] {
   return [...ownKeys, ...childKeys];
 }
 
+// StatusText の外側の View の直下 (段落・リスト・引用など) を返す
+const rootChildren = () => (screen.toJSON() as unknown as { children: { type: string; children?: unknown[] }[] }).children;
+
 describe("StatusText", () => {
   it("プレーンテキストをそのまま描画する", async () => {
     await render(<StatusText status="hello world" />);
@@ -123,9 +126,6 @@ describe("StatusText", () => {
       return [...own, ...children.flatMap((c) => collectHtmlTypes(c))];
     }
 
-    // StatusText の外側の View の直下 (段落・リスト・引用など) を返す
-    const rootChildren = () => (screen.toJSON() as unknown as { children: { type: string; children?: unknown[] }[] }).children;
-
     it("強調・太字・打ち消し線は文字の飾りだけを付け、色や大きさは親から受け継ぐ", async () => {
       await render(<StatusText status={"*em* **strong** <del>del</del> <strike>strike</strike>"} />);
 
@@ -178,6 +178,17 @@ describe("StatusText", () => {
       },
     );
 
+    it.each([["`@foo_bar_`", "@foo_bar_"], ["```\nhttps://example.com/a_b\n```", "https://example.com/a_b"]])(
+      "コードの中の %s はリンクにせず、書いたとおりに出す",
+      async (status, text) => {
+        await render(<StatusText status={status} />);
+
+        expect(screen.getByText(text)).toBeOnTheScreen();
+        expect(screen.queryByRole("link")).toBeNull();
+        expect(collectSuspiciousPropKeys(screen.toJSON())).toEqual([]);
+      },
+    );
+
     it("リンクの中の太字はリンク色のまま", async () => {
       await render(<StatusText status="[**bold**](/user/foo)" />);
 
@@ -198,6 +209,30 @@ describe("StatusText", () => {
       await render(<StatusText status={"- a\n  - b"} />);
 
       expect(screen.getByText("　・b")).toBeOnTheScreen();
+    });
+
+    it("リストの中の項目以外の文字や、ul の直下の入れ子のリストも消さずに改行して出す", async () => {
+      await render(<StatusText status="<ul>loose<li>a</li><ul><li>b</li></ul></ul>" />);
+
+      expect(screen.getByText(/loose\s+・a\s+・b/)).toBeOnTheScreen();
+    });
+
+    it("項目の中の段落や入れ子のリストの前で改行し、最初の段落は記号と同じ行に続ける", async () => {
+      await render(<StatusText status="<ul><li><p>a</p><p>b</p></li><li>c<ul><li>d</li></ul></li></ul>" />);
+
+      expect(screen.getByText(/・a\s+b\s+・c\s+・d/)).toBeOnTheScreen();
+    });
+
+    it("li の value から番号を振り直す", async () => {
+      await render(<StatusText status={'<ol><li value="5">a</li><li>b</li></ol>'} />);
+
+      expect(screen.getByText("6. b")).toBeOnTheScreen();
+    });
+
+    it("画像だけの段落は空の行にしない", async () => {
+      await render(<StatusText status="![](a.png)" />);
+
+      expect(rootChildren() ?? []).toEqual([]);
     });
 
     it("引用の直下の強調も段落に入れ、本文の色を受け継がせる", async () => {

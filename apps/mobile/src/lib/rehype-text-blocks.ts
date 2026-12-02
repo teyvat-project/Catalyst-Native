@@ -1,19 +1,36 @@
-// StatusText は本文を Text の入れ子で描画する。箇条書き・番号付きリスト・引用を、Text のままで読める形に整える。
+// StatusText は本文を Text の入れ子で描画する。箇条書き・番号付きリスト・引用などを、Text のままで読める形に整える。
 // RehypeFallbackTags のあとに使う (描画できないタグが span に、画像が alt の文字になっている前提)。
 //
 // - 箇条書きの項目の先頭に「・」、番号付きリストの項目の先頭に「1. 」のような番号を入れる。入れ子は全角スペースで字下げする
-// - 項目のあいだに改行を入れ、ul / ol / li / blockquote の先頭と末尾の改行は落とす (残すと上下に空行が出る)
-// - ルートと引用の直下で続くインラインの要素や文字を、1 つの p にまとめる。強調などの飾りは色や大きさを
-//   親の Text から受け継ぐので、親の Text が要る。引用は View で描画するので、引用の直下も同じく包む
+// - Text で描画する要素 (li・div など) の中では、ブロック (段落・リスト・項目など) の前後で改行し、
+//   ブロックの前後の空白は落とす (残すと上下に空行が出る)
+// - View で描画するルートと引用の直下では、続くインラインの要素や文字を 1 つの p にまとめる。
+//   強調などの飾りは色や大きさを親の Text から受け継ぐので、親の Text が要る
+// - 中身の無い段落やリストは落とす
 
 import type { HastNode } from "./rehype-fallback-tags";
 
+// 自分で本文の色や大きさを付ける要素。ルートや引用の直下に置ける
 const BLOCK_TAGS = new Set(["p", "div", "ul", "ol", "blockquote", "hr", "pre", "h1", "h2", "h3", "h4", "h5", "h6"]);
+// Text の中で、前後で改行する要素
+const LINE_TAGS = new Set([...BLOCK_TAGS, "li"]);
+// 中の空白や改行に意味があるので、整えない
+const PRESERVED_TAGS = new Set(["pre", "code"]);
+const LI = new Set(["li"]);
+const P = new Set(["p"]);
+const LISTS = new Set(["ul", "ol"]);
+const VIEW_CONTAINERS = new Set(["blockquote"]);
+
+const isElement = (node: HastNode, tags: ReadonlySet<string>) =>
+  node.type === "element" && !!node.tagName && tags.has(node.tagName);
 
 // HTML の空白だけ。全角スペースは本文の一部として残す
 const isBlank = (node: HastNode) => node.type === "text" && /^[ \t\n\r\f]*$/.test(node.value ?? "");
 
-const isBlock = (node: HastNode) => node.type === "element" && !!node.tagName && BLOCK_TAGS.has(node.tagName);
+const hasContent = (node: HastNode): boolean =>
+  node.type === "text"
+    ? !isBlank(node)
+    : node.tagName === "hr" || node.tagName === "br" || (node.children ?? []).some(hasContent);
 
 // 先頭と末尾の空白だけの文字を落とし、両端の文字の前後の空白も落とす
 const trimEdges = (children: HastNode[]) => {
@@ -26,54 +43,69 @@ const trimEdges = (children: HastNode[]) => {
   return nodes;
 };
 
-// HTML と同じく、整数として読めない start は 1 とみなす
-const listStart = (list: HastNode) => {
-  const start = Number.parseInt(String(list.properties?.start ?? ""), 10);
-  return Number.isNaN(start) ? 1 : start;
-};
-
-const formatList = (list: HastNode, depth: number) => {
-  const indent = "　".repeat(depth);
-  let n = listStart(list);
-  const items = (list.children ?? []).filter((child) => child.type === "element" && child.tagName === "li");
-  for (const item of items) {
-    const marker = list.tagName === "ol" ? `${n++}. ` : "・";
-    item.children = [{ type: "text", value: indent + marker }, ...trimEdges(item.children ?? [])];
-  }
-  list.children = items.flatMap((item, i) => (i === 0 ? [item] : [{ type: "text", value: "\n" }, item]));
-};
-
-const wrapInlines = (parent: HastNode) => {
-  const next: HastNode[] = [];
+// 子を、インラインの連続 (配列) とブロック (要素) の並びに分ける。中身の無いものは落とす
+const segment = (children: HastNode[], blocks: ReadonlySet<string>) => {
+  const segments: (HastNode | HastNode[])[] = [];
   let inline: HastNode[] = [];
   const flush = () => {
-    const children = trimEdges(inline);
-    if (children.some((node) => !isBlank(node))) next.push({ type: "element", tagName: "p", properties: {}, children });
+    const run = trimEdges(inline);
+    if (run.length > 0) segments.push(run);
     inline = [];
   };
-
-  for (const child of parent.children ?? []) {
-    if (isBlock(child)) {
-      flush();
-      next.push(child);
-    } else {
+  for (const child of children) {
+    if (!isElement(child, blocks)) {
       inline.push(child);
+      continue;
     }
+    flush();
+    if (hasContent(child)) segments.push(child);
   }
   flush();
-  parent.children = next;
+  return segments;
+};
+
+const toInteger = (value: unknown) => {
+  const n = Number.parseInt(String(value ?? ""), 10);
+  return Number.isNaN(n) ? undefined : n;
+};
+
+// HTML と同じく、start と li の value を見る。整数として読めない値は無いものとする。
+// reversed はサニタイズで落ちるので見ない
+const formatList = (list: HastNode, depth: number) => {
+  const items = (list.children ?? []).filter((child) => isElement(child, LI));
+  let n = toInteger(list.properties?.start) ?? 1;
+  for (const item of items) {
+    n = toInteger(item.properties?.value) ?? n;
+    const marker = "　".repeat(depth) + (list.tagName === "ol" ? `${n++}. ` : "・");
+    // ゆるいリスト (項目のあいだに空行) の最初の段落は、記号と同じ行に続ける
+    const [first, ...rest] = trimEdges(item.children ?? []);
+    const head = first && isElement(first, P) ? (first.children ?? []) : first ? [first] : [];
+    item.children = [{ type: "text", value: marker }, ...head, ...rest];
+  }
 };
 
 const visit = (node: HastNode, depth: number) => {
-  const isList = node.type === "element" && (node.tagName === "ul" || node.tagName === "ol");
-  node.children?.forEach((child) => visit(child, isList ? depth + 1 : depth));
+  if (isElement(node, PRESERVED_TAGS)) return;
+
+  const isList = isElement(node, LISTS);
   if (isList) formatList(node, depth);
-  if (node.type === "element" && node.tagName === "blockquote") wrapInlines(node);
+  node.children?.forEach((child) => visit(child, isList ? depth + 1 : depth));
+
+  const children = node.children ?? [];
+  if (node.type === "root" || isElement(node, VIEW_CONTAINERS)) {
+    // View の直下: インラインの連続を p で包む
+    node.children = segment(children, BLOCK_TAGS).map((s) =>
+      Array.isArray(s) ? { type: "element", tagName: "p", properties: {}, children: s } : s,
+    );
+  } else if (node.type === "element" && children.some((child) => isElement(child, LINE_TAGS))) {
+    // Text の中: ブロックの前後で改行する
+    node.children = segment(children, LINE_TAGS).flatMap((s, i) => [
+      ...(i > 0 ? [{ type: "text", value: "\n" }] : []),
+      ...(Array.isArray(s) ? s : [s]),
+    ]);
+  }
 };
 
 export default function RehypeTextBlocks() {
-  return (tree: HastNode) => {
-    visit(tree, 0);
-    wrapInlines(tree);
-  };
+  return (tree: HastNode) => visit(tree, 0);
 }
