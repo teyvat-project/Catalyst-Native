@@ -1,4 +1,7 @@
-import { render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
+
+import { openUrlWithBrowser } from "@/models/browser-settings";
+
 import { StatusText } from "./text";
 
 jest.mock("@/models/browser-settings", () => ({
@@ -50,6 +53,16 @@ function collectSuspiciousPropKeys(node: JsonNode | JsonNode[]): string[] {
   return [...ownKeys, ...childKeys];
 }
 
+// 描画ツリーに残った小文字のタグ名 (em、li など) を集める。
+// jest では落ちないが、実機ではネイティブのコンポーネントとして扱われて画面ごと落ちる
+function collectHtmlTypes(node: JsonNode | JsonNode[]): string[] {
+  if (!node) return [];
+  if (Array.isArray(node)) return node.flatMap((n) => collectHtmlTypes(n));
+
+  const own = /^[a-z]/.test(node.type) ? [node.type] : [];
+  const children = (node.children ?? []).filter((c): c is JsonNode => typeof c !== "string");
+  return [...own, ...children.flatMap((c) => collectHtmlTypes(c))];
+}
 // StatusText の外側の View の直下 (段落・リスト・引用など) を返す
 const rootChildren = () => (screen.toJSON() as unknown as { children: { type: string; children?: unknown[] }[] }).children;
 
@@ -115,16 +128,6 @@ describe("StatusText", () => {
   });
 
   describe("components に無いタグ", () => {
-    // 描画ツリーに残った小文字のタグ名 (em、li など) を集める。
-    // jest では落ちないが、実機ではネイティブのコンポーネントとして扱われて画面ごと落ちる
-    function collectHtmlTypes(node: JsonNode | JsonNode[]): string[] {
-      if (!node) return [];
-      if (Array.isArray(node)) return node.flatMap((n) => collectHtmlTypes(n));
-
-      const own = /^[a-z]/.test(node.type) ? [node.type] : [];
-      const children = (node.children ?? []).filter((c): c is JsonNode => typeof c !== "string");
-      return [...own, ...children.flatMap((c) => collectHtmlTypes(c))];
-    }
 
     it("強調・太字・打ち消し線は文字の飾りだけを付け、色や大きさは親から受け継ぐ", async () => {
       await render(<StatusText status={"*em* **strong** <del>del</del> <strike>strike</strike>"} />);
@@ -208,6 +211,29 @@ describe("StatusText", () => {
       expect(screen.getByText("click").props.className).toContain("text-light-link");
     });
 
+    it.each([["[text](https://example.com/a_b)"], ["[text]\n\n[text]: https://example.com/a_b"]])(
+      "%s のリンクを押すと、書いたとおりの URL を開く",
+      async (status) => {
+        await render(<StatusText status={status} />);
+
+        await fireEvent.press(screen.getByText("text"));
+        expect(openUrlWithBrowser).toHaveBeenLastCalledWith("https://example.com/a_b");
+      },
+    );
+
+    it("リンク先に戻した URL も、許可していないスキームならリンクにしない", async () => {
+      await render(<StatusText status={'<a href="web+https://x.com">a</a>'} />);
+
+      expect(screen.getByText("a").props.onPress).toBeUndefined();
+    });
+
+    it("本文にプレースホルダーに似た文字があっても、消したり別のリンクにしたりしない", async () => {
+      await render(<StatusText status="@foo &#xE000;0&#xE001; hi" />);
+
+      expect(screen.getAllByText("@foo")).toHaveLength(1);
+      expect(screen.getByText(/0.? hi/u)).toBeOnTheScreen();
+    });
+
     it("リンクの中の太字はリンク色のまま", async () => {
       await render(<StatusText status="[**bold**](/user/foo)" />);
 
@@ -267,6 +293,26 @@ describe("StatusText", () => {
       await render(<StatusText status={"<ol><li></li></ol>\n\n- ![](x.png)"} />);
 
       expect(rootChildren() ?? []).toEqual([]);
+    });
+
+    it("コードの中の引用でも落ちない", async () => {
+      await render(<StatusText status="<pre><blockquote>x</blockquote></pre>" />);
+
+      expect(screen.getByText("x")).toBeOnTheScreen();
+      expect(collectHtmlTypes(screen.toJSON())).toEqual([]);
+    });
+
+    it.each([["a<br>\nb"], ["a\n<br>\nb"], ["<p>a<br>b<br></p>"]])("%s の続けて書いた改行は 1 つにまとめ、末尾の改行は落とす", async (status) => {
+      await render(<StatusText status={status} />);
+
+      expect(JSON.stringify(rootChildren())).not.toMatch(/"\\n"[^a-z]*"\\n"/);
+      expect(JSON.stringify(rootChildren())).not.toMatch(/"\\n"\]\}\]$/);
+    });
+
+    it("中身の無い項目も数えてから番号を振る", async () => {
+      await render(<StatusText status="<ol><li></li><li>x</li></ol>" />);
+
+      expect(screen.getByText("2. x")).toBeOnTheScreen();
     });
 
     it("画像だけの段落は空の行にしない", async () => {

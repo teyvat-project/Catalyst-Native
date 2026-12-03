@@ -1,5 +1,5 @@
 import { catalystLinkClassName } from "@/components/design-system";
-import RehypeEntityLinks, { entityPlaceholder, type EntityLink } from "@/lib/rehype-entity-links";
+import { createEntityLinks } from "@/lib/rehype-entity-links";
 import RehypeFallbackTags from "@/lib/rehype-fallback-tags";
 import RehypeTextBlocks from "@/lib/rehype-text-blocks";
 import { cn } from "@/lib/utils";
@@ -65,7 +65,7 @@ export const StatusText = React.memo(
 
     const val = useMemo(() => {
       // エンティティはプレースホルダーに置き換えてからマークダウンとして読み、RehypeEntityLinks でリンクにする
-      const links: EntityLink[] = [];
+      const entityLinks = createEntityLinks();
       let source = "";
       let cursor = 0;
       for (const { type, range } of extractEntities(status)) {
@@ -74,8 +74,7 @@ export const StatusText = React.memo(
         const href = { url: text, hashtag: `/search/%23${name}`, mention: `/user/${name}` }[type as string];
         if (href === undefined) continue;
 
-        source += status.slice(cursor, range.start) + entityPlaceholder(links.length);
-        links.push({ text, href });
+        source += status.slice(cursor, range.start) + entityLinks.add(text, href);
         cursor = range.end;
       }
       source += status.slice(cursor);
@@ -130,7 +129,7 @@ export const StatusText = React.memo(
         .use(RemarkRehype, { allowDangerousHtml: true })
         .use(RehypeRaw)
         .use(RehypeSanitize)
-        .use(RehypeEntityLinks, links)
+        .use(entityLinks.plugin)
         .use(RehypeFallbackTags, Object.keys(components))
         .use(RehypeTextBlocks)
         .use(RehypeReact, { Fragment, jsx, jsxs, components });

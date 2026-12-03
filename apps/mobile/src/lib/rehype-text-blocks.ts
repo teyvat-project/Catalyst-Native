@@ -16,9 +16,11 @@ const BLOCK_TAGS = new Set(["p", "div", "ul", "ol", "blockquote", "hr", "pre", "
 const LINE_TAGS = new Set([...BLOCK_TAGS, "li"]);
 // 中の空白や改行に意味があるので、整えない
 const PRESERVED_TAGS = new Set(["pre", "code"]);
+// 項目の最初にあるとき、記号と同じ行に続けるもの
+const HEAD_TAGS = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6"]);
 
-const isElement = (node: HastNode, tags: ReadonlySet<string>) =>
-  node.type === "element" && !!node.tagName && tags.has(node.tagName);
+const isElement = (node: HastNode | undefined, tags: ReadonlySet<string>) =>
+  node?.type === "element" && !!node.tagName && tags.has(node.tagName);
 
 // HTML の空白だけ。全角スペースは本文の一部として残す
 const isBlank = (node: HastNode) => node.type === "text" && /^[ \t\n\r\f]*$/.test(node.value ?? "");
@@ -28,11 +30,13 @@ const hasContent = (node: HastNode): boolean =>
     ? !isBlank(node)
     : node.tagName === "hr" || node.tagName === "br" || (node.children ?? []).some(hasContent);
 
-// 先頭と末尾の空白だけの文字を落とし、両端の文字の前後の空白も落とす
+const isEdgeBlank = (node: HastNode) => isBlank(node) || node.tagName === "br";
+
+// 先頭と末尾の空白だけの文字と改行 (<br>) を落とし、両端の文字の前後の空白も落とす
 const trimEdges = (children: HastNode[]) => {
   const nodes = [...children];
-  while (nodes.length > 0 && isBlank(nodes[0])) nodes.shift();
-  while (nodes.length > 0 && isBlank(nodes[nodes.length - 1])) nodes.pop();
+  while (nodes.length > 0 && isEdgeBlank(nodes[0])) nodes.shift();
+  while (nodes.length > 0 && isEdgeBlank(nodes[nodes.length - 1])) nodes.pop();
   if (nodes[0]?.type === "text") nodes[0] = { ...nodes[0], value: nodes[0].value?.replace(/^[ \t\n\r\f]+/, "") };
   const last = nodes.length - 1;
   if (nodes[last]?.type === "text") nodes[last] = { ...nodes[last], value: nodes[last].value?.replace(/[ \t\n\r\f]+$/, "") };
@@ -45,7 +49,7 @@ const segment = (children: HastNode[], blocks: ReadonlySet<string>) => {
   let inline: HastNode[] = [];
   const flush = () => {
     const run = trimEdges(inline);
-    if (run.length > 0) segments.push(run);
+    if (run.some(hasContent)) segments.push(run);
     inline = [];
   };
   for (const child of children) {
@@ -68,28 +72,43 @@ const toInteger = (value: unknown) => {
 // HTML と同じく、start と li の value を見る。整数として読めない値は無いものとする。
 // reversed はサニタイズで落ちるので見ない
 const formatList = (list: HastNode, depth: number) => {
-  // 中身の無い項目 (画像だけの項目など) は、記号だけの行にしないよう落とす
-  list.children = list.children?.filter((child) => child.tagName !== "li" || hasContent(child));
-  const items = (list.children ?? []).filter((child) => child.tagName === "li");
+  // 番号は中身の無い項目も数えてから振り、そのあとで中身の無い項目 (画像だけの項目など) を落とす
   let n = toInteger(list.properties?.start) ?? 1;
-  for (const item of items) {
+  for (const item of list.children ?? []) {
+    if (item.tagName !== "li") continue;
     n = toInteger(item.properties?.value) ?? n;
     // 番号のあとの空白は、項目がブロックで始まって前後の空白を落とされても残るよう、改行しない空白にする
     const marker = "　".repeat(depth) + (list.tagName === "ol" ? `${n++}.\u00A0` : "・");
-    // ゆるいリスト (項目のあいだに空行) の最初の段落は、記号と同じ行に続ける
+    if (!hasContent(item)) {
+      item.children = [];
+      continue;
+    }
+    // 最初の段落や見出しは、記号と同じ行に続ける
     const [first, ...rest] = trimEdges(item.children ?? []);
-    const head = first?.tagName === "p" ? (first.children ?? []) : first ? [first] : [];
+    const head = isElement(first, HEAD_TAGS) ? (first.children ?? []) : [first];
     item.children = [{ type: "text", value: marker }, ...head, ...rest];
   }
+  list.children = list.children?.filter((child) => child.tagName !== "li" || (child.children ?? []).length > 0);
 };
 
-// <br> は改行として描画する。マークダウンの改行は <br> のあとに "\n" も入るので、二重にならないよう落とす
-const dropNewlinesAfterBreaks = (children: HastNode[]) =>
-  children.map((child, i) =>
-    child.type === "text" && children[i - 1]?.tagName === "br"
-      ? { ...child, value: child.value?.replace(/^\n/, "") }
-      : child,
-  );
+// <br> は改行として描画する。マークダウンの改行は <br> のあとに "\n" も入るので、二重にならないよう落とす。
+// 続けて書いた <br> (行末の <br> と改行など) も 1 つにまとめる
+const normalizeBreaks = (children: HastNode[]) => {
+  const nodes: HastNode[] = [];
+  for (const child of children) {
+    const prev = nodes[nodes.length - 1];
+    if (prev?.tagName === "br") {
+      if (child.tagName === "br") continue;
+      if (child.type === "text") {
+        const value = child.value?.replace(/^\n/, "") ?? "";
+        if (value) nodes.push({ ...child, value });
+        continue;
+      }
+    }
+    nodes.push(child);
+  }
+  return nodes;
+};
 
 // コードブロックの末尾の改行は、Text では空行になるので落とす
 const trimCodeBlockEnd = (pre: HastNode) => {
@@ -98,22 +117,26 @@ const trimCodeBlockEnd = (pre: HastNode) => {
   if (last?.type === "text") last.value = last.value?.replace(/\n$/, "");
 };
 
-const visit = (node: HastNode, depth: number) => {
+const visit = (node: HastNode, depth: number, preserved: boolean) => {
   if (node.tagName === "pre") trimCodeBlockEnd(node);
-  if (isElement(node, PRESERVED_TAGS)) return;
+  const keep = preserved || isElement(node, PRESERVED_TAGS);
 
   const isList = node.tagName === "ul" || node.tagName === "ol";
   if (isList) formatList(node, depth);
-  node.children?.forEach((child) => visit(child, isList ? depth + 1 : depth));
+  node.children?.forEach((child) => visit(child, isList ? depth + 1 : depth, keep));
 
-  const children = dropNewlinesAfterBreaks(node.children ?? []);
-  node.children = isElement(node, LINE_TAGS) ? trimEdges(children) : children;
   if (node.type === "root" || node.tagName === "blockquote") {
-    // View の直下: インラインの連続を p で包む
-    node.children = segment(node.children, BLOCK_TAGS).map((s) =>
+    // View の直下: インラインの連続を p で包む。コードの中の引用でも、View に裸の文字を置くと落ちるので包む
+    node.children = segment(normalizeBreaks(node.children ?? []), BLOCK_TAGS).map((s) =>
       Array.isArray(s) ? { type: "element", tagName: "p", properties: {}, children: s } : s,
     );
-  } else if (node.type === "element" && node.children.some((child) => isElement(child, LINE_TAGS))) {
+    return;
+  }
+  if (keep || node.type !== "element") return;
+
+  const children = normalizeBreaks(node.children ?? []);
+  node.children = isElement(node, LINE_TAGS) ? trimEdges(children) : children;
+  if (node.children.some((child) => isElement(child, LINE_TAGS))) {
     // Text の中: ブロックの前後で改行する
     node.children = segment(node.children, LINE_TAGS).flatMap((s, i) => [
       ...(i > 0 ? [{ type: "text", value: "\n" }] : []),
@@ -123,5 +146,5 @@ const visit = (node: HastNode, depth: number) => {
 };
 
 export default function RehypeTextBlocks() {
-  return (tree: HastNode) => visit(tree, 0);
+  return (tree: HastNode) => visit(tree, 0, false);
 }
