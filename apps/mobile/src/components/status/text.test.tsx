@@ -111,6 +111,49 @@ describe("StatusText", () => {
     });
   });
 
+  describe("components に無いタグ", () => {
+    // 描画ツリーに残った小文字のタグ名 (em、li など) を集める。
+    // jest では落ちないが、実機ではネイティブのコンポーネントとして扱われて画面ごと落ちる
+    function collectHtmlTypes(node: JsonNode | JsonNode[]): string[] {
+      if (!node) return [];
+      if (Array.isArray(node)) return node.flatMap((n) => collectHtmlTypes(n));
+
+      const own = /^[a-z]/.test(node.type) ? [node.type] : [];
+      const children = (node.children ?? []).filter((c): c is JsonNode => typeof c !== "string");
+      return [...own, ...children.flatMap((c) => collectHtmlTypes(c))];
+    }
+
+    it("強調・太字・打ち消し線は文字の飾りとして描画する", async () => {
+      await render(<StatusText status={"*em* **strong** <del>del</del>"} />);
+
+      expect(screen.getByText("em").props.className).toContain("italic");
+      expect(screen.getByText("strong").props.className).toContain("font-bold");
+      expect(screen.getByText("del").props.className).toContain("line-through");
+      expect(collectHtmlTypes(screen.toJSON())).toEqual([]);
+    });
+
+    it("箇条書き・引用・画像などはテキストとして描画し、HTML のタグ名のまま残さない", async () => {
+      await render(<StatusText status={"- one\n- two\n\n> quote\n\n---\n\n<img src=x alt=pic><sup>up</sup>"} />);
+
+      expect(screen.getByText(/one/)).toBeOnTheScreen();
+      expect(screen.getByText(/quote/)).toBeOnTheScreen();
+      expect(screen.getByText(/up/)).toBeOnTheScreen();
+      expect(collectHtmlTypes(screen.toJSON())).toEqual([]);
+    });
+  });
+
+  describe("href が無いリンク", () => {
+    it.each([
+      ["href の無い <a>", "<a>リンク</a>"],
+      ["サニタイズで外される javascript: の href", "[リンク](javascript:alert(1))"],
+    ])("%s は落ちずにテキストとして描画する", async (_, status) => {
+      await render(<StatusText status={status} />);
+
+      expect(screen.getByText("リンク")).toBeOnTheScreen();
+      expect(screen.queryByRole("link")).toBeNull();
+    });
+  });
+
   it("textClassName / linkClassName を反映する", async () => {
     await render(<StatusText status="hello" textClassName="custom-text-class" />);
 

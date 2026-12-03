@@ -1,4 +1,5 @@
 import { catalystLinkClassName } from "@/components/design-system";
+import RehypeFallbackTags from "@/lib/rehype-fallback-tags";
 import { cn } from "@/lib/utils";
 import { underlineLinksAtom } from "@/models/atoms/accessibility";
 import { openUrlWithBrowser } from "@/models/browser-settings";
@@ -86,68 +87,89 @@ export const StatusText = React.memo(
 
       const html = sb.join("");
 
+      const components = {
+        h1: ({ children }: { children: React.ReactNode }) => (
+          <Text className={textClassName}>{children}</Text>
+        ),
+        h2: ({ children }: { children: React.ReactNode }) => (
+          <Text className={textClassName}>{children}</Text>
+        ),
+        h3: ({ children }: { children: React.ReactNode }) => (
+          <Text className={textClassName}>{children}</Text>
+        ),
+        h4: ({ children }: { children: React.ReactNode }) => (
+          <Text className={textClassName}>{children}</Text>
+        ),
+        h5: ({ children }: { children: React.ReactNode }) => (
+          <Text className={textClassName}>{children}</Text>
+        ),
+        h6: ({ children }: { children: React.ReactNode }) => (
+          <Text className={textClassName}>{children}</Text>
+        ),
+        code: ({ children }: { children: React.ReactNode }) => (
+          <Text className={textClassName}>{children}</Text>
+        ),
+        pre: ({ children }: { children: React.ReactNode }) => (
+          <Text className={textClassName}>{children}</Text>
+        ),
+        div: ({ children }: { children: React.ReactNode }) => (
+          <Text className={textClassName}>{children}</Text>
+        ),
+        // href が無い <a> や、サニタイズで javascript: などの href を外された <a> は、リンクにせずテキストで描画する
+        a: ({ href, children }: { href?: string; children: React.ReactNode }) => {
+          if (!href) {
+            return <Text className={textClassName}>{children}</Text>;
+          }
+
+          if (href.startsWith("/")) {
+            return (
+              <UniLink className={resolvedLinkClassName} href={href as Href}>
+                {children}
+              </UniLink>
+            );
+          }
+
+          return (
+            <Text className={resolvedLinkClassName} onPress={() => handleLinkPress(href)}>
+              {children}
+            </Text>
+          );
+        },
+        br: () => <View />,
+        p: ({ children }: { children: React.ReactNode }) => (
+          <Text className={textClassName}>{children}</Text>
+        ),
+        span: ({ children }: { children: React.ReactNode }) => (
+          <Text className={textClassName}>{children}</Text>
+        ),
+        em: ({ children }: { children: React.ReactNode }) => (
+          <Text className={cn(textClassName, "italic")}>{children}</Text>
+        ),
+        i: ({ children }: { children: React.ReactNode }) => (
+          <Text className={cn(textClassName, "italic")}>{children}</Text>
+        ),
+        strong: ({ children }: { children: React.ReactNode }) => (
+          <Text className={cn(textClassName, "font-bold")}>{children}</Text>
+        ),
+        b: ({ children }: { children: React.ReactNode }) => (
+          <Text className={cn(textClassName, "font-bold")}>{children}</Text>
+        ),
+        del: ({ children }: { children: React.ReactNode }) => (
+          <Text className={cn(textClassName, "line-through")}>{children}</Text>
+        ),
+        s: ({ children }: { children: React.ReactNode }) => (
+          <Text className={cn(textClassName, "line-through")}>{children}</Text>
+        ),
+      };
+
       const u = unified()
         .use(RemarkParse)
         .use(RemarkBreaks)
         .use(RemarkRehype, { allowDangerousHtml: true })
         .use(RehypeRaw)
         .use(RehypeSanitize)
-        .use(RehypeReact, {
-          Fragment,
-          jsx,
-          jsxs,
-          components: {
-            h1: ({ children }: { children: React.ReactNode }) => (
-              <Text className={textClassName}>{children}</Text>
-            ),
-            h2: ({ children }: { children: React.ReactNode }) => (
-              <Text className={textClassName}>{children}</Text>
-            ),
-            h3: ({ children }: { children: React.ReactNode }) => (
-              <Text className={textClassName}>{children}</Text>
-            ),
-            h4: ({ children }: { children: React.ReactNode }) => (
-              <Text className={textClassName}>{children}</Text>
-            ),
-            h5: ({ children }: { children: React.ReactNode }) => (
-              <Text className={textClassName}>{children}</Text>
-            ),
-            h6: ({ children }: { children: React.ReactNode }) => (
-              <Text className={textClassName}>{children}</Text>
-            ),
-            code: ({ children }: { children: React.ReactNode }) => (
-              <Text className={textClassName}>{children}</Text>
-            ),
-            pre: ({ children }: { children: React.ReactNode }) => (
-              <Text className={textClassName}>{children}</Text>
-            ),
-            div: ({ children }: { children: React.ReactNode }) => (
-              <Text className={textClassName}>{children}</Text>
-            ),
-            a: ({ href, children }: { href: string; children: React.ReactNode }) => {
-              if (href.startsWith("/")) {
-                return (
-                  <UniLink className={resolvedLinkClassName} href={href as Href}>
-                    {children}
-                  </UniLink>
-                );
-              }
-
-              return (
-                <Text className={resolvedLinkClassName} onPress={() => handleLinkPress(href)}>
-                  {children}
-                </Text>
-              );
-            },
-            br: () => <View />,
-            p: ({ children }: { children: React.ReactNode }) => (
-              <Text className={textClassName}>{children}</Text>
-            ),
-            span: ({ children }: { children: React.ReactNode }) => (
-              <Text className={textClassName}>{children}</Text>
-            ),
-          },
-        });
+        .use(RehypeFallbackTags, Object.keys(components))
+        .use(RehypeReact, { Fragment, jsx, jsxs, components });
 
       return u.processSync(html).result;
     }, [status, handleLinkPress, resolvedLinkClassName, textClassName]);
