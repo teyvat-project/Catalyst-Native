@@ -6,6 +6,7 @@
 // プレースホルダーには描画ごとのランダムな文字を入れ、本文に書かれた似た文字列と取り違えないようにする。
 
 import type { HastNode } from "./rehype-fallback-tags";
+import { PRESERVED_TAGS } from "./rehype-text-blocks";
 
 type EntityLink = { text: string; href: string };
 
@@ -15,13 +16,13 @@ const CLOSE = "";
 // サニタイズのあとで戻すので、戻したリンク先のスキームはここで確かめる
 const SAFE_SCHEMES = new Set(["http", "https", "mailto"]);
 const isSafeUrl = (url: string) => {
-  const scheme = /^([^:/?#]+):/.exec(url)?.[1];
+  const scheme = /^([^:/?#]+):/.exec(url.trim())?.[1];
   return scheme === undefined || SAFE_SCHEMES.has(scheme.toLowerCase());
 };
 
 // コードと、リンク (href のある a) の中はリンクにしない
 const isPlain = (node: HastNode) =>
-  node.tagName === "code" || node.tagName === "pre" || (node.tagName === "a" && node.properties?.href != null);
+  PRESERVED_TAGS.has(node.tagName ?? "") || (node.tagName === "a" && node.properties?.href != null);
 
 export const createEntityLinks = () => {
   const id = Array.from({ length: 8 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");

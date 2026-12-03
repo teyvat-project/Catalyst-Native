@@ -64,14 +64,16 @@ export const StatusText = React.memo(
     }, []);
 
     const val = useMemo(() => {
-      // エンティティはプレースホルダーに置き換えてからマークダウンとして読み、RehypeEntityLinks でリンクにする
+      // エンティティはプレースホルダーに置き換えてからマークダウンとして読み、entityLinks.plugin でリンクにする
       const entityLinks = createEntityLinks();
       let source = "";
       let cursor = 0;
       for (const { type, range } of extractEntities(status)) {
         const text = status.slice(range.start, range.end);
         const name = status.slice(range.start + 1, range.end);
-        const href = { url: text, hashtag: `/search/%23${name}`, mention: `/user/${name}` }[type as string];
+        // twitter-text は example.com のようなスキームの無い URL も拾うので、https を補ってブラウザで開けるようにする
+        const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`;
+        const href = { url, hashtag: `/search/%23${name}`, mention: `/user/${name}` }[type as string];
         if (href === undefined) continue;
 
         source += status.slice(cursor, range.start) + entityLinks.add(text, href);

@@ -94,7 +94,7 @@ describe("StatusText", () => {
   it("改行を保持する (remark-breaks)", async () => {
     await render(<StatusText status={"1行目\n2行目"} />);
 
-    // 改行は同一 Text 内で <br> (View) を挟んだ別テキストノードになるため、
+    // 改行は同一 Text 内で <br> (改行の Text) を挟んだ別テキストノードになるため、
     // 結合されたテキスト内容に両方の行が含まれることを確認する
     expect(screen.getByText(/1行目[\s\S]*2行目/)).toBeOnTheScreen();
   });
@@ -221,6 +221,13 @@ describe("StatusText", () => {
       },
     );
 
+    it("スキームの無い URL は https で開く", async () => {
+      await render(<StatusText status="see natsuneko.com" />);
+
+      await fireEvent.press(screen.getByText("natsuneko.com"));
+      expect(openUrlWithBrowser).toHaveBeenLastCalledWith("https://natsuneko.com");
+    });
+
     it("リンク先に戻した URL も、許可していないスキームならリンクにしない", async () => {
       await render(<StatusText status={'<a href="web+https://x.com">a</a>'} />);
 
@@ -307,6 +314,22 @@ describe("StatusText", () => {
 
       expect(JSON.stringify(rootChildren())).not.toMatch(/"\\n"[^a-z]*"\\n"/);
       expect(JSON.stringify(rootChildren())).not.toMatch(/"\\n"\]\}\]$/);
+    });
+
+    it.each([["- <br>"], ["- item\n- <br>\n- item2"], ["<ol><li><p><br></p></li><li>y</li></ol>"]])(
+      "%s の改行だけの項目で落ちず、記号だけの行も出さない",
+      async (status) => {
+        await render(<StatusText status={status} />);
+
+        expect(screen.queryByText(/^(・|\d+\.\s?)$/)).toBeNull();
+      },
+    );
+
+    it("続けて書いた <br> は空行として残し、リストの外の <li> も行に分ける", async () => {
+      await render(<StatusText status={"a<br><br>b\n\n<li>c</li><li>d</li>"} />);
+
+      expect(JSON.stringify(rootChildren()[0])).toMatch(/"a".*"\\n".*"\\n".*"b"/);
+      expect(screen.getByText(/c\sd/)).toBeOnTheScreen();
     });
 
     it("中身の無い項目も数えてから番号を振る", async () => {
