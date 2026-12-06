@@ -26,6 +26,32 @@ const getModule = () => {
   return module?.isAvailable() ? module : null;
 };
 
+/** 失敗した手順。どの API 呼び出し (またはネイティブ処理) で失敗したかを Sentry で区別するために使う */
+type Step =
+  | "authentication-options"
+  | "get-credential"
+  | "grant"
+  | "registration-options"
+  | "create-credential"
+  | "register"
+  | "save-record";
+
+/**
+ * 失敗を Sentry に送る。手順をタグに付け、ApiError ならステータスとサーバーの応答本文も添える。
+ * ApiError のメッセージは "HTTP 400" だけなので、これがないとどの呼び出しが何で拒否されたか分からない
+ */
+const captureFailure = (e: unknown, step: Step) => {
+  if (e instanceof ApiError) {
+    Sentry.captureException(e, {
+      tags: { restore_credential_step: step, http_status: String(e.status) },
+      contexts: { api_error: { status: e.status, url: e.response?.url, body: e.body } },
+    });
+    return;
+  }
+
+  Sentry.captureException(e, { tags: { restore_credential_step: step } });
+};
+
 const readRecord = async (): Promise<Record | null> => {
   try {
     const value = await SecureStore.getItemAsync(RECORD_KEY);
@@ -51,6 +77,7 @@ export const restore = async (): Promise<{ accessToken: string; refreshToken: st
   if (!module) return null;
 
   const attempt = async () => {
+    let step: Step = "authentication-options";
     try {
       // 復元の時点ではトークンがないので、トークンなしのクライアントを使う
       const client = CredentialStore.EMPTY_CREDENTIAL.client;
@@ -60,9 +87,11 @@ export const restore = async (): Promise<{ accessToken: string; refreshToken: st
       });
 
       // 鍵がなければ null (NoCredentialException)。正常な結果なので Sentry には送らない
+      step = "get-credential";
       const credential = await module.getAsync(JSON.stringify(options));
       if (credential === null) return null;
 
+      step = "grant";
       const token = await client.oauth.getAccessTokenByRestoreCredential(credential);
       return { accessToken: token.accessToken, refreshToken: token.refreshToken };
     } catch (e) {
@@ -73,7 +102,7 @@ export const restore = async (): Promise<{ accessToken: string; refreshToken: st
         await SecureStore.deleteItemAsync(RECORD_KEY).catch((err) => Sentry.captureException(err));
       }
 
-      Sentry.captureException(e);
+      captureFailure(e, step);
 
       return null;
     }
@@ -107,6 +136,7 @@ export const ensureRegistered = async (
   const module = getModule();
   if (!module) return;
 
+  let step: Step = "registration-options";
   try {
     const record = await readRecord();
     // registeredAt が不正な日付なら NaN、未来の日付なら age が負になり、どちらも作り直す側に倒れる
@@ -115,9 +145,12 @@ export const ensureRegistered = async (
 
     const api = credential.client.egeria.v1.restoreCredentials;
     const { data: options } = await api.registrationOptions.create({ throwOnError: true });
+    step = "create-credential";
     const registration = await module.createAsync(JSON.stringify(options));
+    step = "register";
     const { data } = await api.create({ body: JSON.parse(registration), throwOnError: true });
 
+    step = "save-record";
     const next: Record = { credentialId: data.credentialId, registeredAt: new Date().toISOString() };
     await SecureStore.setItemAsync(RECORD_KEY, JSON.stringify(next));
 
@@ -131,7 +164,7 @@ export const ensureRegistered = async (
         });
     }
   } catch (e) {
-    Sentry.captureException(e);
+    captureFailure(e, step);
   }
 };
 
