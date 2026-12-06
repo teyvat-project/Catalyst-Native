@@ -10,9 +10,13 @@ let mockModule: unknown;
 jest.mock("@natsuneko-laboratory/catalyst-sdk", () => ({
   ApiError: class ApiError extends Error {
     status: number;
-    constructor(status: number) {
+    body: unknown;
+    response: unknown;
+    constructor(status: number, body?: unknown, response?: unknown) {
       super(`HTTP ${status}`);
       this.status = status;
+      this.body = body;
+      this.response = response;
     }
   },
   OAuthError: class OAuthError extends Error {
@@ -94,7 +98,10 @@ const createCredential = (client = createFakeClient()) =>
     client: ReturnType<typeof createFakeClient>;
   };
 
-const apiError = (status: number) => new (ApiError as any)(status) as Error;
+const apiError = (status: number, body?: unknown, response?: unknown) =>
+  new (ApiError as any)(status, body, response) as Error;
+
+const stepHint = (step: string) => ({ tags: { restore_credential_step: step } });
 
 const oauthError = (code: string) => new OAuthError(code, "invalidTokenResponse", { error: code });
 
@@ -168,7 +175,7 @@ describe("restore", () => {
     expect(result).toBeNull();
     expect(native.clearAsync).toHaveBeenCalledTimes(1);
     expect(mockedDeleteItem).toHaveBeenCalledWith(RECORD_KEY);
-    expect(mockedCaptureException).toHaveBeenCalledWith(error);
+    expect(mockedCaptureException).toHaveBeenCalledWith(error, stepHint("grant"));
   });
 
   it("invalid_grant で記録の削除に失敗しても、Sentry に送って null を返す", async () => {
@@ -191,7 +198,7 @@ describe("restore", () => {
     const result = await restore();
 
     expect(result).toBeNull();
-    expect(mockedCaptureException).toHaveBeenCalledWith(error);
+    expect(mockedCaptureException).toHaveBeenCalledWith(error, stepHint("authentication-options"));
     expect(native.clearAsync).not.toHaveBeenCalled();
     expect(mockedDeleteItem).not.toHaveBeenCalled();
   });
@@ -206,7 +213,7 @@ describe("restore", () => {
 
     expect(result).toBeNull();
     expect(native.clearAsync).not.toHaveBeenCalled();
-    expect(mockedCaptureException).toHaveBeenCalledWith(error);
+    expect(mockedCaptureException).toHaveBeenCalledWith(error, stepHint("grant"));
   });
 
   it("5000 ms 以内に終わらなければ null を返す", async () => {
@@ -408,7 +415,37 @@ describe("ensureRegistered", () => {
     await expect(ensureRegistered(credential)).resolves.toBeUndefined();
 
     expect(mockedSetItem).not.toHaveBeenCalled();
-    expect(mockedCaptureException).toHaveBeenCalledWith(error);
+    expect(mockedCaptureException).toHaveBeenCalledWith(error, stepHint("registration-options"));
+  });
+
+  it("登録の API が拒否したら、手順・ステータス・応答本文を付けて Sentry に送る", async () => {
+    const credential = createCredential();
+    const api = stubRegistration(credential);
+    const body = { error: "invalid_client", error_description: "unlisted application" };
+    const error = apiError(400, body, { url: "https://api.example/egeria/v1/restore-credentials" });
+    api.create.mockRejectedValue(error);
+
+    await ensureRegistered(credential);
+
+    expect(mockedSetItem).not.toHaveBeenCalled();
+    expect(mockedCaptureException).toHaveBeenCalledWith(error, {
+      tags: { restore_credential_step: "register", http_status: "400" },
+      contexts: {
+        api_error: { status: 400, url: "https://api.example/egeria/v1/restore-credentials", body },
+      },
+    });
+  });
+
+  it("鍵の作成 (ネイティブ) で失敗したら、その手順を付けて Sentry に送る", async () => {
+    const credential = createCredential();
+    const api = stubRegistration(credential);
+    const error = new Error("CreateCredentialException");
+    native.createAsync.mockRejectedValue(error);
+
+    await ensureRegistered(credential);
+
+    expect(api.create).not.toHaveBeenCalled();
+    expect(mockedCaptureException).toHaveBeenCalledWith(error, stepHint("create-credential"));
   });
 
   it("ネイティブモジュールが null ならサーバーを呼ばない", async () => {
