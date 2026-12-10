@@ -3,6 +3,7 @@ import * as Sentry from "@sentry/react-native";
 import * as SecureStore from "expo-secure-store";
 import * as CredentialStore from "./credential-store";
 import { ensureRegistered, restore, unregister } from "./restore-credential";
+import { clearCloudBackupNotice, notifyCloudBackupUnavailable } from "./restore-credential-notice";
 
 let mockModule: unknown;
 
@@ -40,6 +41,10 @@ jest.mock("expo-secure-store", () => ({
   setItemAsync: jest.fn(),
   deleteItemAsync: jest.fn(),
 }));
+jest.mock("./restore-credential-notice", () => ({
+  notifyCloudBackupUnavailable: jest.fn().mockResolvedValue(undefined),
+  clearCloudBackupNotice: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock("@sentry/react-native", () => ({
   captureException: jest.fn(),
   captureMessage: jest.fn(),
@@ -69,6 +74,8 @@ const mockedSetItem = SecureStore.setItemAsync as jest.Mock;
 const mockedDeleteItem = SecureStore.deleteItemAsync as jest.Mock;
 const mockedCaptureException = Sentry.captureException as jest.Mock;
 const mockedCaptureMessage = Sentry.captureMessage as jest.Mock;
+const mockedNotify = notifyCloudBackupUnavailable as jest.Mock;
+const mockedClearNotice = clearCloudBackupNotice as jest.Mock;
 
 const emptyClient = CredentialStore.EMPTY_CREDENTIAL.client as any;
 const mockedAuthenticationOptions = emptyClient.egeria.v1.restoreCredentials.authenticationOptions.create as jest.Mock;
@@ -269,7 +276,7 @@ describe("ensureRegistered", () => {
   const stubRegistration = (credential: ReturnType<typeof createCredential>, newId = "new-id") => {
     const api = credential.client.egeria.v1.restoreCredentials;
     api.registrationOptions.create.mockResolvedValue({ data: { challenge: "c" } });
-    native.createAsync.mockResolvedValue('{"id":"created"}');
+    native.createAsync.mockResolvedValue({ responseJson: '{"id":"created"}', cloudBackup: true, deviceSecure: true });
     api.create.mockResolvedValue({ data: { credentialId: newId } });
     api.credentialId.delete.mockResolvedValue({ data: null });
     return api;
@@ -405,6 +412,73 @@ describe("ensureRegistered", () => {
 
     expect(api.create).toHaveBeenCalledTimes(1);
     expect(mockedSetItem).toHaveBeenCalledTimes(1);
+  });
+
+  it("クラウドに保存できたら案内の記録を消し、案内は出さない", async () => {
+    const credential = createCredential();
+    stubRegistration(credential);
+
+    await ensureRegistered(credential);
+
+    expect(mockedClearNotice).toHaveBeenCalledTimes(1);
+    expect(mockedNotify).not.toHaveBeenCalled();
+  });
+
+  it("画面ロックがなくクラウドに保存できなければ、登録は続けて記録に残し、画面ロックの案内を出す (エラーにはしない)", async () => {
+    jest.useFakeTimers().setSystemTime(new Date("2026-11-01T00:00:00.000Z"));
+    const credential = createCredential();
+    const api = stubRegistration(credential);
+    native.createAsync.mockResolvedValue({ responseJson: '{"id":"created"}', cloudBackup: false, deviceSecure: false });
+
+    await ensureRegistered(credential);
+
+    expect(api.create).toHaveBeenCalledWith({ body: { id: "created" }, throwOnError: true });
+    expect(mockedSetItem).toHaveBeenCalledWith(
+      RECORD_KEY,
+      JSON.stringify({ credentialId: "new-id", registeredAt: "2026-11-01T00:00:00.000Z", cloudBackup: false }),
+    );
+    expect(mockedNotify).toHaveBeenCalledWith("screen-lock");
+    expect(mockedClearNotice).not.toHaveBeenCalled();
+    expect(mockedCaptureException).not.toHaveBeenCalled();
+  });
+
+  it("画面ロックはあるのにクラウドに保存できなければ、バックアップの案内を出す", async () => {
+    const credential = createCredential();
+    stubRegistration(credential);
+    native.createAsync.mockResolvedValue({ responseJson: '{"id":"created"}', cloudBackup: false, deviceSecure: true });
+
+    await ensureRegistered(credential);
+
+    expect(mockedNotify).toHaveBeenCalledWith("backup");
+  });
+
+  it("端末上だけの鍵は 1 日たてば作り直す (設定を直した利用者がクラウドに保存し直せるように)", async () => {
+    const now = new Date("2026-11-01T00:00:00.000Z");
+    jest.useFakeTimers().setSystemTime(now);
+    mockedGetItem.mockResolvedValue(
+      JSON.stringify({ credentialId: "old-id", registeredAt: new Date(now.getTime() - 1 * DAY).toISOString(), cloudBackup: false }),
+    );
+    const credential = createCredential();
+    const api = stubRegistration(credential);
+
+    await ensureRegistered(credential);
+
+    expect(api.create).toHaveBeenCalledTimes(1);
+    expect(api.credentialId.delete).toHaveBeenCalledWith({ path: { credentialId: "old-id" }, throwOnError: true });
+  });
+
+  it("端末上だけの鍵でも 1 日未満なら何もしない", async () => {
+    const now = new Date("2026-11-01T00:00:00.000Z");
+    jest.useFakeTimers().setSystemTime(now);
+    mockedGetItem.mockResolvedValue(
+      JSON.stringify({ credentialId: "old-id", registeredAt: new Date(now.getTime() - DAY / 2).toISOString(), cloudBackup: false }),
+    );
+    const credential = createCredential();
+    const api = stubRegistration(credential);
+
+    await ensureRegistered(credential);
+
+    expect(api.registrationOptions.create).not.toHaveBeenCalled();
   });
 
   it("失敗しても例外を投げない", async () => {
