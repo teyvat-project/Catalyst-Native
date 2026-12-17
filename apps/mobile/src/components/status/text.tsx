@@ -1,5 +1,7 @@
 import { catalystLinkClassName } from "@/components/design-system";
+import { createEntityLinks } from "@/lib/rehype-entity-links";
 import RehypeFallbackTags from "@/lib/rehype-fallback-tags";
+import RehypeTextBlocks from "@/lib/rehype-text-blocks";
 import { cn } from "@/lib/utils";
 import { underlineLinksAtom } from "@/models/atoms/accessibility";
 import { openUrlWithBrowser } from "@/models/browser-settings";
@@ -20,14 +22,28 @@ import { withUniwind } from "uniwind";
 
 const UniLink = withUniwind(Link);
 
-function wrapBareStrings(node: React.ReactNode, textClassName: string): React.ReactNode {
-  if (typeof node === "string") {
-    const trimmed = node.trim();
-    return trimmed ? <Text className={textClassName}>{trimmed}</Text> : null;
-  }
+// 段落などの中に入るインラインの要素。色や大きさは親の Text から受け継ぎ、飾りのクラスだけを付ける。
+// textClassName を付け直すと、リンクの中でリンク色が本文色に戻ってしまう
+const INLINE_CLASSES = {
+  em: "italic",
+  i: "italic",
+  strong: "font-bold",
+  b: "font-bold",
+  del: "line-through",
+  s: "line-through",
+  strike: "line-through",
+  // span は描画できないタグ (<u>、<sup> など) の置き換え先
+  span: undefined,
+  code: undefined,
+  li: undefined,
+};
 
-  return node;
-}
+const inlines = Object.fromEntries(
+  Object.entries(INLINE_CLASSES).map(([tag, className]) => [
+    tag,
+    ({ children }: { children: React.ReactNode }) => <Text className={className}>{children}</Text>,
+  ]),
+);
 
 export const StatusText = React.memo(
   ({
@@ -48,77 +64,38 @@ export const StatusText = React.memo(
     }, []);
 
     const val = useMemo(() => {
-      const entities = extractEntities(status);
-      const sb: string[] = [];
+      // エンティティはプレースホルダーに置き換えてからマークダウンとして読み、entityLinks.plugin でリンクにする
+      const entityLinks = createEntityLinks();
+      let source = "";
       let cursor = 0;
+      for (const { type, range } of extractEntities(status)) {
+        const text = status.slice(range.start, range.end);
+        const name = status.slice(range.start + 1, range.end);
+        // twitter-text は example.com のようなスキームの無い URL も拾うので、https を補ってブラウザで開けるようにする
+        const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`;
+        const href = { url, hashtag: `/search/%23${name}`, mention: `/user/${name}` }[type as string];
+        if (href === undefined) continue;
 
-      for (const entity of entities) {
-        if (entity.range.start > cursor) {
-          sb.push(status.slice(cursor, entity.range.start));
-        }
-
-        switch (entity.type) {
-          case "url": {
-            const url = status.slice(entity.range.start, entity.range.end);
-            sb.push(`<a href="${url}">${url}</a>`);
-            break;
-          }
-          case "hashtag": {
-            const tag = status.slice(entity.range.start + 1, entity.range.end);
-            sb.push(`<a href="/search/%23${tag}">#${tag}</a>`);
-            break;
-          }
-          case "mention": {
-            const mention = status.slice(entity.range.start + 1, entity.range.end);
-            const label = status.slice(entity.range.start, entity.range.end);
-            sb.push(`<a href="/user/${mention}">${label}</a>`);
-            break;
-          }
-          default:
-            sb.push(status.slice(entity.range.start, entity.range.end));
-        }
-
-        cursor = entity.range.end;
+        source += status.slice(cursor, range.start) + entityLinks.add(text, href);
+        cursor = range.end;
       }
+      source += status.slice(cursor);
 
-      if (cursor < status.length) {
-        sb.push(status.slice(cursor));
-      }
-
-      const html = sb.join("");
-
+      // 段落やリストなど、ルートや引用の直下に置く要素。本文の色や大きさはここで付ける
+      const Block = ({ children }: { children: React.ReactNode }) => <Text className={textClassName}>{children}</Text>;
       const components = {
-        h1: ({ children }: { children: React.ReactNode }) => (
-          <Text className={textClassName}>{children}</Text>
-        ),
-        h2: ({ children }: { children: React.ReactNode }) => (
-          <Text className={textClassName}>{children}</Text>
-        ),
-        h3: ({ children }: { children: React.ReactNode }) => (
-          <Text className={textClassName}>{children}</Text>
-        ),
-        h4: ({ children }: { children: React.ReactNode }) => (
-          <Text className={textClassName}>{children}</Text>
-        ),
-        h5: ({ children }: { children: React.ReactNode }) => (
-          <Text className={textClassName}>{children}</Text>
-        ),
-        h6: ({ children }: { children: React.ReactNode }) => (
-          <Text className={textClassName}>{children}</Text>
-        ),
-        code: ({ children }: { children: React.ReactNode }) => (
-          <Text className={textClassName}>{children}</Text>
-        ),
-        pre: ({ children }: { children: React.ReactNode }) => (
-          <Text className={textClassName}>{children}</Text>
-        ),
-        div: ({ children }: { children: React.ReactNode }) => (
-          <Text className={textClassName}>{children}</Text>
-        ),
+        h1: Block,
+        h2: Block,
+        h3: Block,
+        h4: Block,
+        h5: Block,
+        h6: Block,
+        pre: Block,
+        div: Block,
         // href が無い <a> や、サニタイズで javascript: などの href を外された <a> は、リンクにせずテキストで描画する
         a: ({ href, children }: { href?: string; children: React.ReactNode }) => {
           if (!href) {
-            return <Text className={textClassName}>{children}</Text>;
+            return <Text>{children}</Text>;
           }
 
           if (href.startsWith("/")) {
@@ -135,31 +112,17 @@ export const StatusText = React.memo(
             </Text>
           );
         },
-        br: () => <View />,
-        p: ({ children }: { children: React.ReactNode }) => (
-          <Text className={textClassName}>{children}</Text>
+        br: () => <Text>{"\n"}</Text>,
+        p: Block,
+        ul: Block,
+        ol: Block,
+        blockquote: ({ children }: { children: React.ReactNode }) => (
+          <View className="border-l-2 border-light-border pl-2 dark:border-dark-border">
+            {children}
+          </View>
         ),
-        span: ({ children }: { children: React.ReactNode }) => (
-          <Text className={textClassName}>{children}</Text>
-        ),
-        em: ({ children }: { children: React.ReactNode }) => (
-          <Text className={cn(textClassName, "italic")}>{children}</Text>
-        ),
-        i: ({ children }: { children: React.ReactNode }) => (
-          <Text className={cn(textClassName, "italic")}>{children}</Text>
-        ),
-        strong: ({ children }: { children: React.ReactNode }) => (
-          <Text className={cn(textClassName, "font-bold")}>{children}</Text>
-        ),
-        b: ({ children }: { children: React.ReactNode }) => (
-          <Text className={cn(textClassName, "font-bold")}>{children}</Text>
-        ),
-        del: ({ children }: { children: React.ReactNode }) => (
-          <Text className={cn(textClassName, "line-through")}>{children}</Text>
-        ),
-        s: ({ children }: { children: React.ReactNode }) => (
-          <Text className={cn(textClassName, "line-through")}>{children}</Text>
-        ),
+        hr: () => <View className="my-2 border-b border-light-divider dark:border-dark-divider" />,
+        ...inlines,
       };
 
       const u = unified()
@@ -168,18 +131,18 @@ export const StatusText = React.memo(
         .use(RemarkRehype, { allowDangerousHtml: true })
         .use(RehypeRaw)
         .use(RehypeSanitize)
+        .use(entityLinks.plugin)
         .use(RehypeFallbackTags, Object.keys(components))
+        .use(RehypeTextBlocks)
         .use(RehypeReact, { Fragment, jsx, jsxs, components });
 
-      return u.processSync(html).result;
+      return u.processSync(source).result;
     }, [status, handleLinkPress, resolvedLinkClassName, textClassName]);
 
     return (
       <View>
-        {React.Children.map(
-          React.isValidElement(val) ? (val.props as { children?: React.ReactNode }).children : val,
-          (child) => wrapBareStrings(child, textClassName),
-        )}
+        {/* RehypeTextBlocks がルート直下をブロックの要素だけにしている */}
+        {React.isValidElement(val) ? (val.props as { children?: React.ReactNode }).children : val}
       </View>
     );
   },

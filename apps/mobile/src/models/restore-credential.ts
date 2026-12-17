@@ -4,6 +4,7 @@ import { ApiError, OAuthError } from "@natsuneko-laboratory/catalyst-sdk";
 import * as Sentry from "@sentry/react-native";
 import * as SecureStore from "expo-secure-store";
 import { CatalystRestoreCredential } from "./restore-credential-module";
+import { clearCloudBackupNotice, notifyCloudBackupUnavailable } from "./restore-credential-notice";
 
 /** 復元全体のタイムアウト (ms)。起動を待たせないために短くしている */
 const RESTORE_TIMEOUT_MS = 5000;
@@ -11,6 +12,11 @@ const RESTORE_TIMEOUT_MS = 5000;
 const UNREGISTER_TIMEOUT_MS = 5000;
 /** 鍵を作り直す間隔。サーバー側の有効期限より十分短くしておく */
 const ROTATION_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
+/**
+ * 端末上だけに保存した鍵を作り直す間隔。案内を見て画面ロックやバックアップを有効にした利用者が、
+ * 30 日待たずにクラウドに保存し直せるようにする
+ */
+const LOCAL_ONLY_RETRY_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** 端末上の鍵の記録。SecureStore はバックアップされないので、新しい端末には存在しない */
 const RECORD_KEY = "restore_credential";
 
@@ -18,12 +24,40 @@ type Record = {
   credentialId: string;
   /** ISO 8601 */
   registeredAt: string;
+  /** false なら鍵はクラウドに保存されていない。古い記録にはない (クラウドに保存したものとして扱う) */
+  cloudBackup?: boolean;
 };
 
 /** iOS / Web ではネイティブモジュールがなく、Android でも API 28 未満では使えない */
 const getModule = () => {
   const module = CatalystRestoreCredential;
   return module?.isAvailable() ? module : null;
+};
+
+/** 失敗した手順。どの API 呼び出し (またはネイティブ処理) で失敗したかを Sentry で区別するために使う */
+type Step =
+  | "authentication-options"
+  | "get-credential"
+  | "grant"
+  | "registration-options"
+  | "create-credential"
+  | "register"
+  | "save-record";
+
+/**
+ * 失敗を Sentry に送る。手順をタグに付け、ApiError ならステータスとサーバーの応答本文も添える。
+ * ApiError のメッセージは "HTTP 400" だけなので、これがないとどの呼び出しが何で拒否されたか分からない
+ */
+const captureFailure = (e: unknown, step: Step) => {
+  if (e instanceof ApiError) {
+    Sentry.captureException(e, {
+      tags: { restore_credential_step: step, http_status: String(e.status) },
+      contexts: { api_error: { status: e.status, url: e.response?.url, body: e.body } },
+    });
+    return;
+  }
+
+  Sentry.captureException(e, { tags: { restore_credential_step: step } });
 };
 
 const readRecord = async (): Promise<Record | null> => {
@@ -51,6 +85,7 @@ export const restore = async (): Promise<{ accessToken: string; refreshToken: st
   if (!module) return null;
 
   const attempt = async () => {
+    let step: Step = "authentication-options";
     try {
       // 復元の時点ではトークンがないので、トークンなしのクライアントを使う
       const client = CredentialStore.EMPTY_CREDENTIAL.client;
@@ -60,9 +95,11 @@ export const restore = async (): Promise<{ accessToken: string; refreshToken: st
       });
 
       // 鍵がなければ null (NoCredentialException)。正常な結果なので Sentry には送らない
+      step = "get-credential";
       const credential = await module.getAsync(JSON.stringify(options));
       if (credential === null) return null;
 
+      step = "grant";
       const token = await client.oauth.getAccessTokenByRestoreCredential(credential);
       return { accessToken: token.accessToken, refreshToken: token.refreshToken };
     } catch (e) {
@@ -73,7 +110,7 @@ export const restore = async (): Promise<{ accessToken: string; refreshToken: st
         await SecureStore.deleteItemAsync(RECORD_KEY).catch((err) => Sentry.captureException(err));
       }
 
-      Sentry.captureException(e);
+      captureFailure(e, step);
 
       return null;
     }
@@ -107,19 +144,36 @@ export const ensureRegistered = async (
   const module = getModule();
   if (!module) return;
 
+  let step: Step = "registration-options";
   try {
     const record = await readRecord();
     // registeredAt が不正な日付なら NaN、未来の日付なら age が負になり、どちらも作り直す側に倒れる
     const age = record ? Date.now() - Date.parse(record.registeredAt) : NaN;
-    if (!force && age >= 0 && age < ROTATION_INTERVAL_MS) return;
+    const interval = record?.cloudBackup === false ? LOCAL_ONLY_RETRY_INTERVAL_MS : ROTATION_INTERVAL_MS;
+    if (!force && age >= 0 && age < interval) return;
 
     const api = credential.client.egeria.v1.restoreCredentials;
     const { data: options } = await api.registrationOptions.create({ throwOnError: true });
+    step = "create-credential";
     const registration = await module.createAsync(JSON.stringify(options));
-    const { data } = await api.create({ body: JSON.parse(registration), throwOnError: true });
+    step = "register";
+    const { data } = await api.create({ body: JSON.parse(registration.responseJson), throwOnError: true });
 
-    const next: Record = { credentialId: data.credentialId, registeredAt: new Date().toISOString() };
+    step = "save-record";
+    const next: Record = {
+      credentialId: data.credentialId,
+      registeredAt: new Date().toISOString(),
+      ...(registration.cloudBackup ? {} : { cloudBackup: false }),
+    };
     await SecureStore.setItemAsync(RECORD_KEY, JSON.stringify(next));
+
+    // 端末上だけに保存した鍵は、クラウドバックアップから復元した新しい端末では使えない。
+    // 画面ロックかバックアップを有効にすれば直るので、利用者に案内する (失敗扱いにはしない)
+    if (registration.cloudBackup) {
+      void clearCloudBackupNotice();
+    } else {
+      void notifyCloudBackupUnavailable(registration.deviceSecure ? "backup" : "screen-lock");
+    }
 
     // 古い鍵の削除は後始末。失敗しても新しい記録は残す (古い鍵はサーバー側で期限切れになる)。
     // 404 は鍵がすでにない (別ユーザーの鍵、または取り消し済み) 場合で、想定内なので Sentry に送らない
@@ -131,7 +185,7 @@ export const ensureRegistered = async (
         });
     }
   } catch (e) {
-    Sentry.captureException(e);
+    captureFailure(e, step);
   }
 };
 
