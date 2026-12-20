@@ -1,6 +1,6 @@
 import { CatalystDivider, CatalystListItem, CatalystListItemContent, CatalystText } from "@/components/design-system";
 import { accountAtom } from "@/models/atoms/account";
-import { router, usePathname } from "expo-router";
+import { usePathname, useRouter } from "expo-router";
 import { useAtomValue } from "jotai";
 import {
   Accessibility,
@@ -49,6 +49,7 @@ const baseSections: SettingsSection[] = [
 
 export function SettingsMenu({ sidebar = false }: { sidebar?: boolean }) {
   const pathname = usePathname();
+  const router = useRouter();
   const account = useAtomValue(accountAtom);
   const [activityPubSettingsUserId, setActivityPubSettingsUserId] = useState<string | null>(null);
 
