@@ -1,6 +1,6 @@
 import { CatalystDivider, CatalystListItem, CatalystListItemContent, CatalystText } from "@/components/design-system";
 import { openUrlWithBrowser } from "@/models/browser-settings";
-import { router } from "expo-router";
+import { useRouter } from "expo-router";
 import { ChevronRight, ExternalLink } from "lucide-react-native";
 import { View } from "react-native";
 import { withUniwind } from "uniwind";
@@ -28,6 +28,7 @@ const UniExternalLink = withUniwind(ExternalLink);
 const UniChevronRight = withUniwind(ChevronRight);
 
 export default function LegalSettingsPage() {
+  const router = useRouter();
   const allItems = [
     ...linkItems.map((item) => ({ ...item, type: "link" as const })),
     ...navigationItems.map((item) => ({ ...item, type: "navigation" as const })),

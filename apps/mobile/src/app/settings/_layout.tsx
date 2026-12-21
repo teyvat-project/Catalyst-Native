@@ -1,13 +1,14 @@
 import { SettingsMenu } from "@/components/settings/menu";
 import { CatalystAppHeader, renderCatalystStackHeader, headerSurfaceOptions } from "@/components/navigation/app-header";
 import { useDeviceLayout } from "@/lib/device-layout";
-import { Stack, router } from "expo-router";
+import { Stack, useRouter } from "expo-router";
 import { View } from "react-native";
 
 export const unstable_settings = { anchor: "index" };
 
 export default function SettingsLayout() {
   const { isWide: split } = useDeviceLayout();
+  const router = useRouter();
   return (
     <View className="flex-1 flex-row bg-light-background dark:bg-dark-background">
       {split && (

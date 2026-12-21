@@ -18,7 +18,7 @@ import * as Credential from "@/models/credential";
 import type { EgeriaUser } from "@/models/sdk-types";
 import { DrawerActions } from "expo-router/react-navigation";
 import type { DrawerNavigationHelpers } from "expo-router/build/react-navigation/drawer/types";
-import { router } from "expo-router";
+import { useRouter } from "expo-router";
 import { useAtom, useAtomValue } from "jotai";
 import { CalendarDays, ChevronRight, Cog, Images, LogIn, Trophy, User } from "lucide-react-native";
 import { useCallback, useMemo, useState } from "react";
@@ -53,11 +53,12 @@ type DrawerMenuItemProps = {
 
 const DrawerMenuItem = ({ route, navigation, showDivider }: DrawerMenuItemProps) => {
   const Icon = route.icon;
+  const router = useRouter();
 
   const onPress = useCallback(() => {
     navigation.dispatch(DrawerActions.closeDrawer());
     router.push(route.href as never);
-  }, [route.href, navigation]);
+  }, [route.href, navigation, router]);
 
   return (
     <View>
@@ -85,12 +86,13 @@ type DrawerProfileSectionProps = {
 };
 
 const DrawerProfileSection = ({ navigation, counts, profile, user }: DrawerProfileSectionProps) => {
+  const router = useRouter();
   const closeAndNavigate = useCallback(
     (href: string) => {
       navigation.dispatch(DrawerActions.closeDrawer());
       router.push(href as never);
     },
-    [navigation],
+    [navigation, router],
   );
 
   return (

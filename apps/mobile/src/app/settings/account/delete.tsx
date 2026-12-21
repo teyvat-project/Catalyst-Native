@@ -1,7 +1,7 @@
 import { CatalystButton, CatalystButtonText, CatalystText, CatalystTextField } from "@/components/design-system";
 import { accountAtom } from "@/models/atoms/account";
 import * as Credential from "@/models/credential";
-import { router } from "expo-router";
+import { useRouter } from "expo-router";
 import { useAtom } from "jotai";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Alert, View } from "react-native";
@@ -11,6 +11,7 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 const CONFIRMATION_TEXT = "削除する";
 
 export default function DeleteAccountPage() {
+  const router = useRouter();
   const [account, setAccount] = useAtom(accountAtom);
   const [confirmation, setConfirmation] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
@@ -50,7 +51,7 @@ export default function DeleteAccountPage() {
     } finally {
       setIsDeleting(false);
     }
-  }, [account, isDeleteDisabled, setAccount]);
+  }, [account, isDeleteDisabled, router, setAccount]);
 
   return (
     <KeyboardAwareScrollView

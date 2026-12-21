@@ -7,12 +7,13 @@ import {
 } from "@/components/design-system";
 import { accountAtom } from "@/models/atoms/account";
 import * as Credential from "@/models/credential";
-import { router } from "expo-router";
+import { useRouter } from "expo-router";
 import { useAtom } from "jotai";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Alert, View } from "react-native";
 
 export default function AccountSettingsPage() {
+  const router = useRouter();
   const [account, setAccount] = useAtom(accountAtom);
   const [screenName, setScreenName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -76,7 +77,7 @@ export default function AccountSettingsPage() {
         },
       },
     ]);
-  }, [account, setAccount]);
+  }, [account, router, setAccount]);
 
   const footerText = !canEditScreenName
     ? "すでに1度ユーザー名を変更しているため、変更できません。"
